@@ -1,0 +1,435 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Auth & Organizations ────────────────────────────────────────────────────
+
+model Organization {
+  id        String   @id @default(cuid())
+  name      String
+  slug      String   @unique
+  logo      String?
+  plan      Plan     @default(FREE)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  members      OrganizationMember[]
+  servers      Server[]
+  incidents    Incident[]
+  alerts       Alert[]
+  alertRules   AlertRule[]
+  logs         Log[]
+  aiConversations AiConversation[]
+  aiSettings   AiSettings?
+  integrations Integration[]
+  gitIntegrations GitIntegration[]
+  auditLogs    AuditLog[]
+  invitations  Invitation[]
+  subscription Subscription?
+  sreKnowledgeBase SreKnowledgeBase[]
+}
+
+model User {
+  id            String   @id @default(cuid())
+  email         String   @unique
+  name          String
+  passwordHash  String?
+  avatar        String?
+  githubId      String?  @unique
+  emailVerified Boolean  @default(false)
+  verifyToken   String?
+  resetToken    String?
+  resetExpiry   DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  memberships      OrganizationMember[]
+  sessions         UserSession[]
+  assignedIncidents Incident[] @relation("AssignedIncidents")
+  aiMessages       AiMessage[]
+  auditLogs        AuditLog[]
+}
+
+model OrganizationMember {
+  id             String   @id @default(cuid())
+  role           UserRole @default(VIEWER)
+  organizationId String
+  userId         String
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, userId])
+}
+
+model UserSession {
+  id        String   @id @default(cuid())
+  userId    String
+  token     String   @unique
+  ipAddress String?
+  userAgent String?
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Invitation {
+  id             String   @id @default(cuid())
+  email          String
+  role           UserRole
+  token          String   @unique @default(cuid())
+  organizationId String
+  expiresAt      DateTime
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+// ─── Infrastructure ──────────────────────────────────────────────────────────
+
+model Server {
+  id             String       @id @default(cuid())
+  name           String
+  host           String
+  port           Int          @default(22)
+  status         ServerStatus @default(ONLINE)
+  os             String?
+  region         String?
+  agentVersion   String?
+  tags           String[]
+  organizationId String
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  metrics      ServerMetric[]
+}
+
+model ServerMetric {
+  id        String   @id @default(cuid())
+  serverId  String
+  cpu       Float
+  ram       Float
+  ramTotal  Float
+  disk      Float
+  diskTotal Float
+  netIn     Float
+  netOut    Float
+  uptime    BigInt
+  timestamp DateTime @default(now())
+
+  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+
+  @@index([serverId, timestamp])
+}
+
+// ─── Incidents ───────────────────────────────────────────────────────────────
+
+model Incident {
+  id               String           @id @default(cuid())
+  title            String
+  description      String
+  severity         IncidentSeverity
+  status           IncidentStatus   @default(OPEN)
+  rootCause        String?
+  recommendedFix   String?
+  rcaReport        String?
+  affectedServices String[]
+  organizationId   String
+  assigneeId       String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  resolvedAt       DateTime?
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  assignee     User?           @relation("AssignedIncidents", fields: [assigneeId], references: [id])
+  timeline     IncidentEvent[]
+}
+
+model IncidentEvent {
+  id         String   @id @default(cuid())
+  incidentId String
+  type       String
+  message    String
+  userId     String?
+  timestamp  DateTime @default(now())
+
+  incident Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+}
+
+// ─── Alerts ──────────────────────────────────────────────────────────────────
+
+model Alert {
+  id             String        @id @default(cuid())
+  title          String
+  message        String
+  severity       AlertSeverity
+  status         AlertStatus   @default(FIRING)
+  source         String?
+  resource       String?
+  value          Float?
+  threshold      Float?
+  organizationId String
+  createdAt      DateTime      @default(now())
+  resolvedAt     DateTime?
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+model AlertRule {
+  id             String        @id @default(cuid())
+  name           String
+  metric         String
+  condition      String
+  threshold      Float
+  severity       AlertSeverity
+  enabled        Boolean       @default(true)
+  channels       String[]
+  organizationId String
+  createdAt      DateTime      @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+// ─── Logs ────────────────────────────────────────────────────────────────────
+
+model Log {
+  id             String   @id @default(cuid())
+  level          LogLevel
+  message        String
+  service        String
+  host           String?
+  traceId        String?
+  spanId         String?
+  meta           Json?
+  organizationId String
+  timestamp      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, timestamp])
+  @@index([organizationId, level])
+}
+
+// ─── AI ──────────────────────────────────────────────────────────────────────
+
+model AiConversation {
+  id             String   @id @default(cuid())
+  title          String
+  organizationId String
+  userId         String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  messages     AiMessage[]
+}
+
+model AiMessage {
+  id               String   @id @default(cuid())
+  conversationId   String
+  role             String
+  content          String   @db.Text
+  toolCalls        Json?
+  toolResults      Json?
+  inputTokens      Int?
+  outputTokens     Int?
+  cost             Float?
+  userId           String?
+  timestamp        DateTime @default(now())
+
+  conversation AiConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user         User?          @relation(fields: [userId], references: [id])
+}
+
+model AiSettings {
+  id             String   @id @default(cuid())
+  provider       String   @default("OPENROUTER")
+  model          String   @default("anthropic/claude-3.5-sonnet")
+  apiKeyEncrypted String?
+  temperature    Float    @default(0.3)
+  maxTokens      Int      @default(4096)
+  baseUrl        String?
+  organizationId String   @unique
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+// ─── Git ─────────────────────────────────────────────────────────────────────
+
+model GitIntegration {
+  id             String   @id @default(cuid())
+  provider       String
+  accessToken    String
+  refreshToken   String?
+  expiresAt      DateTime?
+  organizationId String
+  createdAt      DateTime @default(now())
+
+  organization  Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  repositories  Repository[]
+}
+
+model Repository {
+  id               String   @id @default(cuid())
+  externalId       String
+  name             String
+  fullName         String
+  url              String
+  defaultBranch    String   @default("main")
+  isPrivate        Boolean  @default(false)
+  language         String?
+  stars            Int      @default(0)
+  gitIntegrationId String
+  createdAt        DateTime @default(now())
+
+  gitIntegration GitIntegration @relation(fields: [gitIntegrationId], references: [id], onDelete: Cascade)
+  deployments    Deployment[]
+}
+
+model Deployment {
+  id            String     @id @default(cuid())
+  repositoryId  String
+  environment   String
+  status        String
+  commitSha     String
+  commitMessage String
+  branch        String
+  triggeredBy   String
+  duration      Int?
+  createdAt     DateTime   @default(now())
+  completedAt   DateTime?
+
+  repository Repository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+}
+
+// ─── Integrations ────────────────────────────────────────────────────────────
+
+model Integration {
+  id             String   @id @default(cuid())
+  slug           String
+  status         String   @default("DISCONNECTED")
+  configEncrypted String?
+  organizationId String
+  connectedAt    DateTime?
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, slug])
+}
+
+// ─── Audit ───────────────────────────────────────────────────────────────────
+
+model AuditLog {
+  id             String   @id @default(cuid())
+  action         String
+  resource       String
+  resourceId     String?
+  metadata       Json?
+  ipAddress      String?
+  userAgent      String?
+  userId         String?
+  organizationId String?
+  timestamp      DateTime @default(now())
+
+  user         User?         @relation(fields: [userId], references: [id])
+  organization Organization? @relation(fields: [organizationId], references: [id])
+
+  @@index([organizationId, timestamp])
+}
+
+// ─── Billing ─────────────────────────────────────────────────────────────────
+
+model Subscription {
+  id             String   @id @default(cuid())
+  organizationId String   @unique
+  plan           Plan
+  status         String
+  currentPeriodStart DateTime
+  currentPeriodEnd   DateTime
+  stripeId       String?
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+}
+
+// ─── Enums ───────────────────────────────────────────────────────────────────
+
+enum Plan {
+  FREE
+  PRO
+  ENTERPRISE
+}
+
+enum UserRole {
+  SUPER_ADMIN
+  ORG_ADMIN
+  DEVELOPER
+  DEVOPS_ENGINEER
+  VIEWER
+}
+
+enum ServerStatus {
+  ONLINE
+  OFFLINE
+  WARNING
+  MAINTENANCE
+}
+
+enum IncidentSeverity {
+  CRITICAL
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum IncidentStatus {
+  OPEN
+  INVESTIGATING
+  IDENTIFIED
+  MONITORING
+  RESOLVED
+}
+
+enum AlertSeverity {
+  CRITICAL
+  WARNING
+  INFO
+}
+
+enum AlertStatus {
+  FIRING
+  RESOLVED
+  SILENCED
+}
+
+enum LogLevel {
+  DEBUG
+  INFO
+  WARN
+  ERROR
+  FATAL
+}
+
+model SreKnowledgeBase {
+  id             String   @id @default(cuid())
+  incidentTitle  String
+  rootCause      String
+  resolution     String
+  timeToRecover  String
+  lessonsLearned String
+  createdAt      DateTime @default(now())
+  organizationId String
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  @@index([organizationId])
+}
